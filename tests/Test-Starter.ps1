@@ -18,7 +18,7 @@ $src = [IO.File]::ReadAllText((Join-Path (Split-Path -Parent $Here) "start.ps1")
 function Swap($text, $from, $to) { if (-not $text.Contains($from)) { throw "start.ps1 no longer has: $from" }; return $text.Replace($from, $to) }
 function Run-Case {
     param($Records, [string]$Pc, [string]$Model = "Contoso Book 14 CB1234", [string]$Login = "the-approver", [string]$Typed = "",
-          [string]$Sites = "", [string]$Arch = "AMD64", [string]$Policy = "Undefined", [bool]$Sees = $true, [bool]$Refused = $false, [switch]$KeepKit)
+          [string]$Sites = "", [string]$Arch = "AMD64", [string]$Policy = "Undefined", [bool]$Sees = $true, [bool]$Refused = $false, [switch]$KeepKit, [string]$Before = "")
     $kit = Join-Path $T "kit"
     if (-not $KeepKit) { Get-ChildItem $T -Filter "kit*" -Directory | Remove-Item -Recurse -Force }
     Remove-Item ($CaseFile + ".downloaded"), (Join-Path $T "Vault-For-IT.txt") -ErrorAction SilentlyContinue
@@ -33,7 +33,7 @@ function Run-Case {
            "function Get-ExecutionPolicy { [pscustomobject]@{ Scope = 'MachinePolicy'; ExecutionPolicy = '$Policy' } }`r`n" +
            "function Read-Host { Write-Host 'ASKED'; '$Typed' }`r`n"
     $f = Join-Path $T "run.ps1"
-    [IO.File]::WriteAllText($f, $pre + $s)
+    [IO.File]::WriteAllText($f, $pre + $Before + $s)
     $out = (& powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $f 2>&1 | Out-String)
     return [pscustomobject]@{ Out = $out; Ran = ($out -match "INSTALLER RAN"); Asked = ($out -match "ASKED"); Kit = $kit
                               Downloaded = (Test-Path ($CaseFile + ".downloaded")); Note = (Test-Path (Join-Path $T "Vault-For-IT.txt")) }
@@ -55,6 +55,13 @@ try {
     $d = [IO.File]::ReadAllText((Join-Path $r.Kit "install\Dana\vault.json")) | ConvertFrom-Json
     Is "named PC does not use up the claim" $d.pc.computer ""
     Is "the version is recorded" ([IO.File]::ReadAllText((Join-Path $r.Kit "kit\source.json")) | ConvertFrom-Json).commit "abc1234"
+
+    # a user folder like C:\Users\pat.lee.ACME1, which Windows shortens to PATLEE~1.ACM in TEMP (seen on a Windows 10 PC, 2026-12-30)
+    $u = Join-Path $T "pat.lee.ACME1"; New-Item -ItemType Directory -Force (Join-Path $u "Temp") | Out-Null
+    $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($u).ShortPath
+    $r = Run-Case $two "LEE-PC" -Before ("`$env:LOCALAPPDATA='$u'; `$env:TEMP='$short\Temp'; `$env:TMP=`$env:TEMP`r`n" +
+         "function Remove-Item { throw 'An object at the specified path $short does not exist.' }`r`n")
+    Is "a shortened user folder installs" $r.Ran $true; Is "and leaves nothing behind" @(Get-ChildItem (Join-Path $u "Temp")).Count 0
 
     $r = Run-Case $two "NEW-LAPTOP" -Typed "dana"
     Is "claim gives the kit" $r.Ran $true; Is "claim asks once" ([regex]::Matches($r.Out, "ASKED").Count) 1; Is "claim says the name" ($r.Out -match "PC's name is  NEW-LAPTOP") $true

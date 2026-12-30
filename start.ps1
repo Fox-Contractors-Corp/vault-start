@@ -324,11 +324,16 @@ function Start-VaultInstall {
 
     # ------------------------------------------------------------ 5. download and unpack
     $id = [guid]::NewGuid().ToString("N").Substring(0, 8)
+    # Windows can give TEMP with a shortened user folder (C:\Users\PATLEE~1.ACM), which some of its own commands then
+    # cannot find. The full name is used here, and by the installer this window starts.
+    $long = Join-Path $env:LOCALAPPDATA "Temp"
+    if ($env:LOCALAPPDATA -and [IO.Directory]::Exists($long)) { $env:TEMP = $long; $env:TMP = $long }
     $zip = Join-Path $env:TEMP ("fvk-" + $id + ".zip")
     $tmp = Join-Path $env:TEMP ("fvk-" + $id)
     function Clear-Download {      # this run's own temporary files, also when it stops early
-        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        # leftovers in the temporary folder are harmless: they never stop an install
+        try { if ([IO.File]::Exists($zip)) { [IO.File]::Delete($zip) } } catch {}
+        try { if ([IO.Directory]::Exists($tmp)) { [IO.Directory]::Delete($tmp, $true) } } catch {}
     }
     Say "Downloading..."
     try {
